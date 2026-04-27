@@ -26,41 +26,32 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 
+#include "usb_cam/usb_cam_node.hpp"
+#include "usb_cam/utils.hpp"
+#include <filesystem>
 #include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
-#include <filesystem>
-#include "usb_cam/usb_cam_node.hpp"
-#include "usb_cam/utils.hpp"
 
 const char BASE_TOPIC_NAME[] = "image_raw";
 
-namespace usb_cam
-{
+namespace usb_cam {
 
-UsbCamNode::UsbCamNode(const rclcpp::NodeOptions & node_options)
-: Node("usb_cam", node_options),
-  m_camera(new usb_cam::UsbCam()),
-  m_image_msg(new sensor_msgs::msg::Image()),
-  m_compressed_img_msg(nullptr),
-  m_image_publisher(std::make_shared<image_transport::CameraPublisher>(
-      image_transport::create_camera_publisher(this, BASE_TOPIC_NAME,
-      rclcpp::QoS {100}.get_rmw_qos_profile()))),
-  m_compressed_image_publisher(nullptr),
-  m_compressed_cam_info_publisher(nullptr),
-  m_parameters(),
-  m_camera_info_msg(new sensor_msgs::msg::CameraInfo()),
-  m_service_capture(
-    this->create_service<std_srvs::srv::SetBool>(
-      "set_capture",
-      std::bind(
-        &UsbCamNode::service_capture,
-        this,
-        std::placeholders::_1,
-        std::placeholders::_2,
-        std::placeholders::_3)))
-{
+UsbCamNode::UsbCamNode(const rclcpp::NodeOptions &node_options)
+    : Node("cj_usb_cam", node_options), m_camera(new usb_cam::UsbCam()),
+      m_image_msg(new sensor_msgs::msg::Image()), m_compressed_img_msg(nullptr),
+      m_image_publisher(std::make_shared<image_transport::CameraPublisher>(
+          image_transport::create_camera_publisher(
+              this, BASE_TOPIC_NAME,
+              rclcpp::SensorDataQoS().keep_last(1).get_rmw_qos_profile()))),
+      m_compressed_image_publisher(nullptr),
+      m_compressed_cam_info_publisher(nullptr), m_parameters(),
+      m_camera_info_msg(new sensor_msgs::msg::CameraInfo()),
+      m_service_capture(this->create_service<std_srvs::srv::SetBool>(
+          "set_capture",
+          std::bind(&UsbCamNode::service_capture, this, std::placeholders::_1,
+                    std::placeholders::_2, std::placeholders::_3))) {
   // declare params
   this->declare_parameter("camera_name", "default_cam");
   this->declare_parameter("camera_info_url", "");
@@ -72,29 +63,27 @@ UsbCamNode::UsbCamNode(const rclcpp::NodeOptions & node_options)
   this->declare_parameter("pixel_format", "yuyv");
   this->declare_parameter("av_device_format", "YUV422P");
   this->declare_parameter("video_device", "/dev/video0");
-  this->declare_parameter("brightness", 50);  // 0-255, -1 "leave alone"
-  this->declare_parameter("contrast", -1);    // 0-255, -1 "leave alone"
-  this->declare_parameter("saturation", -1);  // 0-255, -1 "leave alone"
-  this->declare_parameter("sharpness", -1);   // 0-255, -1 "leave alone"
-  this->declare_parameter("gain", -1);        // 0-100?, -1 "leave alone"
+  this->declare_parameter("brightness", 50); // 0-255, -1 "leave alone"
+  this->declare_parameter("contrast", -1);   // 0-255, -1 "leave alone"
+  this->declare_parameter("saturation", -1); // 0-255, -1 "leave alone"
+  this->declare_parameter("sharpness", -1);  // 0-255, -1 "leave alone"
+  this->declare_parameter("gain", -1);       // 0-100?, -1 "leave alone"
   this->declare_parameter("auto_white_balance", true);
   this->declare_parameter("white_balance", 4000);
   this->declare_parameter("autoexposure", true);
   this->declare_parameter("exposure", 100);
   this->declare_parameter("autofocus", false);
-  this->declare_parameter("focus", -1);  // 0-255, -1 "leave alone"
-  this->declare_parameter("skip_device_check", false);  // allow bypassing V4L2 device list check
+  this->declare_parameter("focus", -1); // 0-255, -1 "leave alone"
+  this->declare_parameter("skip_device_check",
+                          false); // allow bypassing V4L2 device list check
 
   get_params();
   init();
   m_parameters_callback_handle = add_on_set_parameters_callback(
-    std::bind(
-      &UsbCamNode::parameters_callback, this,
-      std::placeholders::_1));
+      std::bind(&UsbCamNode::parameters_callback, this, std::placeholders::_1));
 }
 
-UsbCamNode::~UsbCamNode()
-{
+UsbCamNode::~UsbCamNode() {
   RCLCPP_WARN(this->get_logger(), "Shutting down");
   m_image_msg.reset();
   m_compressed_img_msg.reset();
@@ -109,11 +98,10 @@ UsbCamNode::~UsbCamNode()
 }
 
 void UsbCamNode::service_capture(
-  const std::shared_ptr<rmw_request_id_t> request_header,
-  const std::shared_ptr<std_srvs::srv::SetBool::Request> request,
-  std::shared_ptr<std_srvs::srv::SetBool::Response> response)
-{
-  (void) request_header;
+    const std::shared_ptr<rmw_request_id_t> request_header,
+    const std::shared_ptr<std_srvs::srv::SetBool::Request> request,
+    std::shared_ptr<std_srvs::srv::SetBool::Response> response) {
+  (void)request_header;
   if (request->data) {
     m_camera->start_capturing();
     response->message = "Start Capturing";
@@ -123,8 +111,7 @@ void UsbCamNode::service_capture(
   }
 }
 
-std::string resolve_device_path(const std::string & path)
-{
+std::string resolve_device_path(const std::string &path) {
   if (std::filesystem::is_symlink(path)) {
     std::filesystem::path target_path = std::filesystem::read_symlink(path);
 
@@ -139,18 +126,17 @@ std::string resolve_device_path(const std::string & path)
   return path;
 }
 
-void UsbCamNode::init()
-{
+void UsbCamNode::init() {
   while (m_parameters.frame_id == "") {
     RCLCPP_WARN_ONCE(
-      this->get_logger(), "Required Parameters not set...waiting until they are set");
+        this->get_logger(),
+        "Required Parameters not set...waiting until they are set");
     get_params();
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
   }
 
   // load the camera info
-  m_camera_info.reset(
-    new camera_info_manager::CameraInfoManager(
+  m_camera_info.reset(new camera_info_manager::CameraInfoManager(
       this, m_parameters.camera_name, m_parameters.camera_info_url));
   // check for default camera info
   if (!m_camera_info->isCalibrated()) {
@@ -164,50 +150,53 @@ void UsbCamNode::init()
   // Check if given device name is an available v4l2 device (unless skipped)
   if (!m_parameters.skip_device_check) {
     auto available_devices = usb_cam::utils::available_devices();
-    if (available_devices.find(m_parameters.device_name) == available_devices.end()) {
+    if (available_devices.find(m_parameters.device_name) ==
+        available_devices.end()) {
       RCLCPP_ERROR_STREAM(
-        this->get_logger(),
-        "Device specified is not available or is not a vaild V4L2 device: `" <<
-          m_parameters.device_name << "`"
-      );
+          this->get_logger(),
+          "Device specified is not available or is not a vaild V4L2 device: `"
+              << m_parameters.device_name << "`");
       RCLCPP_INFO(this->get_logger(), "Available V4L2 devices are:");
-      for (const auto & device : available_devices) {
+      for (const auto &device : available_devices) {
         RCLCPP_INFO_STREAM(this->get_logger(), "    " << device.first);
-        RCLCPP_INFO_STREAM(this->get_logger(), "        " << device.second.card);
+        RCLCPP_INFO_STREAM(this->get_logger(),
+                           "        " << device.second.card);
       }
       rclcpp::shutdown();
       return;
     }
   } else {
-    RCLCPP_WARN(this->get_logger(), "Skipping V4L2 device availability check by request.");
+    RCLCPP_WARN(this->get_logger(),
+                "Skipping V4L2 device availability check by request.");
   }
 
-  // if pixel format is equal to 'mjpeg', i.e. raw mjpeg stream, initialize compressed image message
-  // and publisher
+  // if pixel format is equal to 'mjpeg', i.e. raw mjpeg stream, initialize
+  // compressed image message and publisher
   if (m_parameters.pixel_format_name == "mjpeg") {
     m_compressed_img_msg.reset(new sensor_msgs::msg::CompressedImage());
     m_compressed_img_msg->header.frame_id = m_parameters.frame_id;
     m_compressed_image_publisher =
-      this->create_publisher<sensor_msgs::msg::CompressedImage>(
-      std::string(BASE_TOPIC_NAME) + "/compressed", rclcpp::QoS(100));
+        this->create_publisher<sensor_msgs::msg::CompressedImage>(
+            std::string(BASE_TOPIC_NAME) + "/compressed",
+            rclcpp::SensorDataQoS().keep_last(1));
     m_compressed_cam_info_publisher =
-      this->create_publisher<sensor_msgs::msg::CameraInfo>(
-      "camera_info", rclcpp::QoS(100));
+        this->create_publisher<sensor_msgs::msg::CameraInfo>(
+            "camera_info", rclcpp::SensorDataQoS().keep_last(1));
   }
 
   m_image_msg->header.frame_id = m_parameters.frame_id;
-  RCLCPP_INFO(
-    this->get_logger(), "Starting '%s' (%s) at %dx%d via %s (%s) at %i FPS",
-    m_parameters.camera_name.c_str(), m_parameters.device_name.c_str(),
-    m_parameters.image_width, m_parameters.image_height, m_parameters.io_method_name.c_str(),
-    m_parameters.pixel_format_name.c_str(), m_parameters.framerate);
+  RCLCPP_INFO(this->get_logger(),
+              "Starting '%s' (%s) at %dx%d via %s (%s) at %i FPS",
+              m_parameters.camera_name.c_str(),
+              m_parameters.device_name.c_str(), m_parameters.image_width,
+              m_parameters.image_height, m_parameters.io_method_name.c_str(),
+              m_parameters.pixel_format_name.c_str(), m_parameters.framerate);
   // set the IO method
   io_method_t io_method =
-    usb_cam::utils::io_method_from_string(m_parameters.io_method_name);
+      usb_cam::utils::io_method_from_string(m_parameters.io_method_name);
   if (io_method == usb_cam::utils::IO_METHOD_UNKNOWN) {
-    RCLCPP_ERROR_ONCE(
-      this->get_logger(),
-      "Unknown IO method '%s'", m_parameters.io_method_name.c_str());
+    RCLCPP_ERROR_ONCE(this->get_logger(), "Unknown IO method '%s'",
+                      m_parameters.io_method_name.c_str());
     rclcpp::shutdown();
     return;
   }
@@ -222,46 +211,50 @@ void UsbCamNode::init()
 
   auto frame_rate = m_camera->get_frame_rate();
   if (static_cast<size_t>(m_parameters.framerate) > frame_rate) {
-    RCLCPP_WARN_STREAM(
-      this->get_logger(),
-      "Desired framerate " << m_parameters.framerate << " is higher than the camera's capability " <<
-        frame_rate << " fps");
+    RCLCPP_WARN_STREAM(this->get_logger(),
+                       "Desired framerate "
+                           << m_parameters.framerate
+                           << " is higher than the camera's capability "
+                           << frame_rate << " fps");
     m_parameters.framerate = frame_rate;
   }
 
   // TODO(lucasw) should this check a little faster than expected frame rate?
-  // TODO(lucasw) how to do small than ms, or fractional ms- std::chrono::nanoseconds?
+  // TODO(lucasw) how to do small than ms, or fractional ms-
+  // std::chrono::nanoseconds?
   const int period_ms = 1000.0 / frame_rate;
   m_timer = this->create_wall_timer(
-    std::chrono::milliseconds(static_cast<int64_t>(period_ms)),
-    std::bind(&UsbCamNode::update, this));
-  RCLCPP_INFO_STREAM(this->get_logger(), "Timer triggering every " << period_ms << " ms");
+      std::chrono::milliseconds(static_cast<int64_t>(period_ms)),
+      std::bind(&UsbCamNode::update, this));
+  RCLCPP_INFO_STREAM(this->get_logger(),
+                     "Timer triggering every " << period_ms << " ms");
   const int publish_period_ms = 1000.0 / m_parameters.framerate;
   m_publish_timer = this->create_wall_timer(
-    std::chrono::milliseconds(static_cast<int64_t>(publish_period_ms)),
-    std::bind(&UsbCamNode::publish, this));
+      std::chrono::milliseconds(static_cast<int64_t>(publish_period_ms)),
+      std::bind(&UsbCamNode::publish, this));
 }
 
-void UsbCamNode::get_params()
-{
+void UsbCamNode::get_params() {
   auto parameters_client = std::make_shared<rclcpp::SyncParametersClient>(this);
   auto parameters = parameters_client->get_parameters(
-    {
-      "camera_name", "camera_info_url", "frame_id", "framerate", "image_height", "image_width",
-      "io_method", "pixel_format", "av_device_format", "video_device", "brightness", "contrast",
-      "saturation", "sharpness", "gain", "auto_white_balance", "white_balance", "autoexposure",
-      "exposure", "autofocus", "focus", "skip_device_check"
-    }
-  );
+      {"camera_name",        "camera_info_url", "frame_id",
+       "framerate",          "image_height",    "image_width",
+       "io_method",          "pixel_format",    "av_device_format",
+       "video_device",       "brightness",      "contrast",
+       "saturation",         "sharpness",       "gain",
+       "auto_white_balance", "white_balance",   "autoexposure",
+       "exposure",           "autofocus",       "focus",
+       "skip_device_check"});
 
   assign_params(parameters);
 }
 
-void UsbCamNode::assign_params(const std::vector<rclcpp::Parameter> & parameters)
-{
-  for (auto & parameter : parameters) {
+void UsbCamNode::assign_params(
+    const std::vector<rclcpp::Parameter> &parameters) {
+  for (auto &parameter : parameters) {
     if (parameter.get_name() == "camera_name") {
-      RCLCPP_INFO(this->get_logger(), "camera_name value: %s", parameter.value_to_string().c_str());
+      RCLCPP_INFO(this->get_logger(), "camera_name value: %s",
+                  parameter.value_to_string().c_str());
       m_parameters.camera_name = parameter.value_to_string();
     } else if (parameter.get_name() == "camera_info_url") {
       m_parameters.camera_info_url = parameter.value_to_string();
@@ -281,7 +274,8 @@ void UsbCamNode::assign_params(const std::vector<rclcpp::Parameter> & parameters
     } else if (parameter.get_name() == "av_device_format") {
       m_parameters.av_device_format = parameter.value_to_string();
     } else if (parameter.get_name() == "video_device") {
-      m_parameters.device_name = resolve_device_path(parameter.value_to_string());
+      m_parameters.device_name =
+          resolve_device_path(parameter.value_to_string());
     } else if (parameter.get_name() == "brightness") {
       m_parameters.brightness = parameter.as_int();
     } else if (parameter.get_name() == "contrast") {
@@ -307,33 +301,37 @@ void UsbCamNode::assign_params(const std::vector<rclcpp::Parameter> & parameters
     } else if (parameter.get_name() == "skip_device_check") {
       m_parameters.skip_device_check = parameter.as_bool();
     } else {
-      RCLCPP_WARN(this->get_logger(), "Invalid parameter name: %s", parameter.get_name().c_str());
+      RCLCPP_WARN(this->get_logger(), "Invalid parameter name: %s",
+                  parameter.get_name().c_str());
     }
   }
 }
 
 /// @brief Send current parameters to V4L2 device
 /// TODO(flynneva): should this actuaully be part of UsbCam class?
-void UsbCamNode::set_v4l2_params()
-{
+void UsbCamNode::set_v4l2_params() {
   // set camera parameters
   if (m_parameters.brightness >= 0) {
-    RCLCPP_INFO(this->get_logger(), "Setting 'brightness' to %d", m_parameters.brightness);
+    RCLCPP_INFO(this->get_logger(), "Setting 'brightness' to %d",
+                m_parameters.brightness);
     m_camera->set_v4l_parameter("brightness", m_parameters.brightness);
   }
 
   if (m_parameters.contrast >= 0) {
-    RCLCPP_INFO(this->get_logger(), "Setting 'contrast' to %d", m_parameters.contrast);
+    RCLCPP_INFO(this->get_logger(), "Setting 'contrast' to %d",
+                m_parameters.contrast);
     m_camera->set_v4l_parameter("contrast", m_parameters.contrast);
   }
 
   if (m_parameters.saturation >= 0) {
-    RCLCPP_INFO(this->get_logger(), "Setting 'saturation' to %d", m_parameters.saturation);
+    RCLCPP_INFO(this->get_logger(), "Setting 'saturation' to %d",
+                m_parameters.saturation);
     m_camera->set_v4l_parameter("saturation", m_parameters.saturation);
   }
 
   if (m_parameters.sharpness >= 0) {
-    RCLCPP_INFO(this->get_logger(), "Setting 'sharpness' to %d", m_parameters.sharpness);
+    RCLCPP_INFO(this->get_logger(), "Setting 'sharpness' to %d",
+                m_parameters.sharpness);
     m_camera->set_v4l_parameter("sharpness", m_parameters.sharpness);
   }
 
@@ -345,17 +343,21 @@ void UsbCamNode::set_v4l2_params()
   // check auto white balance
   if (m_parameters.auto_white_balance) {
     m_camera->set_v4l_parameter("white_balance_temperature_auto", 1);
-    RCLCPP_INFO(this->get_logger(), "Setting 'white_balance_temperature_auto' to %d", 1);
+    RCLCPP_INFO(this->get_logger(),
+                "Setting 'white_balance_temperature_auto' to %d", 1);
   } else {
-    RCLCPP_INFO(this->get_logger(), "Setting 'white_balance' to %d", m_parameters.white_balance);
+    RCLCPP_INFO(this->get_logger(), "Setting 'white_balance' to %d",
+                m_parameters.white_balance);
     m_camera->set_v4l_parameter("white_balance_temperature_auto", 0);
-    m_camera->set_v4l_parameter("white_balance_temperature", m_parameters.white_balance);
+    m_camera->set_v4l_parameter("white_balance_temperature",
+                                m_parameters.white_balance);
   }
 
   // check auto exposure
   if (!m_parameters.autoexposure) {
     RCLCPP_INFO(this->get_logger(), "Setting 'exposure_auto' to %d", 1);
-    RCLCPP_INFO(this->get_logger(), "Setting 'exposure' to %d", m_parameters.exposure);
+    RCLCPP_INFO(this->get_logger(), "Setting 'exposure' to %d",
+                m_parameters.exposure);
     // turn down exposure control (from max of 3)
     m_camera->set_v4l_parameter("exposure_auto", 1);
     // change the exposure level
@@ -374,14 +376,14 @@ void UsbCamNode::set_v4l2_params()
     RCLCPP_INFO(this->get_logger(), "Setting 'focus_auto' to %d", 0);
     m_camera->set_v4l_parameter("focus_auto", 0);
     if (m_parameters.focus >= 0) {
-      RCLCPP_INFO(this->get_logger(), "Setting 'focus_absolute' to %d", m_parameters.focus);
+      RCLCPP_INFO(this->get_logger(), "Setting 'focus_absolute' to %d",
+                  m_parameters.focus);
       m_camera->set_v4l_parameter("focus_absolute", m_parameters.focus);
     }
   }
 }
 
-bool UsbCamNode::take_and_send_image()
-{
+bool UsbCamNode::take_and_send_image() {
   // Only resize if required
   if (sizeof(m_image_msg->data) != m_camera->get_image_size_in_bytes()) {
     m_image_msg->width = m_camera->get_image_width();
@@ -391,7 +393,8 @@ bool UsbCamNode::take_and_send_image()
     if (m_image_msg->step == 0) {
       // Some formats don't have a linesize specified by v4l2
       // Fall back to manually calculating it step = size / height
-      m_image_msg->step = m_camera->get_image_size_in_bytes() / m_image_msg->height;
+      m_image_msg->step =
+          m_camera->get_image_size_in_bytes() / m_image_msg->height;
     }
     m_image_msg->data.resize(m_camera->get_image_size_in_bytes());
   }
@@ -408,10 +411,10 @@ bool UsbCamNode::take_and_send_image()
   return true;
 }
 
-bool UsbCamNode::take_and_send_image_mjpeg()
-{
+bool UsbCamNode::take_and_send_image_mjpeg() {
   // Only resize if required
-  if (sizeof(m_compressed_img_msg->data) != m_camera->get_image_size_in_bytes()) {
+  if (sizeof(m_compressed_img_msg->data) !=
+      m_camera->get_image_size_in_bytes()) {
     m_compressed_img_msg->format = "jpeg";
     m_compressed_img_msg->data.resize(m_camera->get_image_size_in_bytes());
   }
@@ -430,9 +433,9 @@ bool UsbCamNode::take_and_send_image_mjpeg()
 }
 
 rcl_interfaces::msg::SetParametersResult UsbCamNode::parameters_callback(
-  const std::vector<rclcpp::Parameter> & parameters)
-{
-  RCLCPP_DEBUG(this->get_logger(), "Setting parameters for %s", m_parameters.camera_name.c_str());
+    const std::vector<rclcpp::Parameter> &parameters) {
+  RCLCPP_DEBUG(this->get_logger(), "Setting parameters for %s",
+               m_parameters.camera_name.c_str());
   m_timer->reset();
   assign_params(parameters);
   set_v4l2_params();
@@ -442,23 +445,22 @@ rcl_interfaces::msg::SetParametersResult UsbCamNode::parameters_callback(
   return result;
 }
 
-void UsbCamNode::update()
-{
+void UsbCamNode::update() {
   if (m_camera->is_capturing()) {
     // If the camera exposure longer higher than the framerate period
     // then that caps the framerate.
     // auto t0 = now();
-    bool isSuccessful = (m_parameters.pixel_format_name == "mjpeg") ?
-      take_and_send_image_mjpeg() :
-      take_and_send_image();
+    bool isSuccessful = (m_parameters.pixel_format_name == "mjpeg")
+                            ? take_and_send_image_mjpeg()
+                            : take_and_send_image();
     if (!isSuccessful) {
-      RCLCPP_WARN_ONCE(this->get_logger(), "USB camera did not respond in time.");
+      RCLCPP_WARN_ONCE(this->get_logger(),
+                       "USB camera did not respond in time.");
     }
   }
 }
 
-void UsbCamNode::publish()
-{
+void UsbCamNode::publish() {
   if (m_parameters.pixel_format_name == "mjpeg") {
     m_compressed_image_publisher->publish(*m_compressed_img_msg);
     m_compressed_cam_info_publisher->publish(*m_camera_info_msg);
@@ -466,8 +468,7 @@ void UsbCamNode::publish()
     m_image_publisher->publish(*m_image_msg, *m_camera_info_msg);
   }
 }
-}  // namespace usb_cam
-
+} // namespace usb_cam
 
 #include "rclcpp_components/register_node_macro.hpp"
 RCLCPP_COMPONENTS_REGISTER_NODE(usb_cam::UsbCamNode)
